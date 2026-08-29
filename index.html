@@ -1,0 +1,460 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0" />
+<title>Fast — MB/s</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body { height: 100%; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    background: #ffffff;
+    color: #333;
+    -webkit-font-smoothing: antialiased;
+    overflow: hidden;
+  }
+  .stage {
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    padding: 24px;
+    text-align: center;
+    position: relative;
+  }
+
+  /* wordmark */
+  .logo {
+    position: absolute;
+    top: 28px;
+    left: 34px;
+    font-weight: 800;
+    font-size: 26px;
+    letter-spacing: 2px;
+    color: #111;
+    user-select: none;
+  }
+  .logo span { color: #b81d24; } /* the little accent */
+
+  /* big number */
+  .readout {
+    display: flex;
+    align-items: baseline;
+    justify-content: center;
+    line-height: 1;
+  }
+  .num {
+    font-weight: 300;
+    font-size: clamp(88px, 24vw, 260px);
+    color: #d4d4d4;
+    transition: color .8s ease;
+    font-variant-numeric: tabular-nums;
+    letter-spacing: -2px;
+  }
+  .num.done { color: #111; }
+  .unit {
+    font-weight: 300;
+    font-size: clamp(24px, 5vw, 46px);
+    color: #b0b0b0;
+    margin-left: 14px;
+    transition: color .8s ease;
+    transform: translateY(-2px);
+  }
+  .unit.done { color: #111; }
+
+  .caption {
+    margin-top: 26px;
+    font-size: clamp(14px, 2.4vw, 18px);
+    color: #999;
+    min-height: 24px;
+    letter-spacing: .2px;
+  }
+  .source {
+    margin-top: 6px;
+    font-size: 12px;
+    letter-spacing: .6px;
+    color: #bbb;
+    min-height: 16px;
+    text-transform: uppercase;
+  }
+  .source .warn { color: #d08a1d; }
+
+  /* details row */
+  .details {
+    margin-top: 34px;
+    display: flex;
+    gap: clamp(28px, 8vw, 72px);
+    align-items: flex-start;
+    opacity: 0;
+    transform: translateY(8px);
+    transition: opacity .5s ease, transform .5s ease;
+    pointer-events: none;
+  }
+  .details.show { opacity: 1; transform: none; pointer-events: auto; }
+  .metric { min-width: 90px; }
+  .metric .label {
+    font-size: 12px;
+    text-transform: uppercase;
+    letter-spacing: 1.4px;
+    color: #aaa;
+    margin-bottom: 8px;
+  }
+  .metric .val {
+    font-weight: 300;
+    font-size: clamp(26px, 5vw, 40px);
+    color: #333;
+    font-variant-numeric: tabular-nums;
+  }
+  .metric .val small { font-size: .45em; color: #aaa; margin-left: 4px; }
+
+  /* buttons */
+  .actions {
+    position: absolute;
+    bottom: 34px;
+    display: flex;
+    gap: 14px;
+    align-items: center;
+  }
+  button {
+    font-family: inherit;
+    font-size: 14px;
+    color: #555;
+    background: transparent;
+    border: 1px solid #ddd;
+    border-radius: 999px;
+    padding: 11px 22px;
+    cursor: pointer;
+    transition: all .15s ease;
+    letter-spacing: .3px;
+  }
+  button:hover { border-color: #999; color: #111; }
+  button:active { transform: scale(.97); }
+  button:disabled { opacity: .4; cursor: default; }
+  .retry {
+    width: 46px; height: 46px; padding: 0;
+    font-size: 20px; display: grid; place-items: center;
+  }
+
+  .err {
+    margin-top: 30px;
+    max-width: 520px;
+    color: #b81d24;
+    font-size: 14px;
+    line-height: 1.6;
+    display: none;
+  }
+  .err.show { display: block; }
+  .err code { background: rgba(0,0,0,.06); padding: 1px 6px; border-radius: 4px; }
+
+  @media (prefers-color-scheme: dark) {
+    body { background: #0e0e10; color: #ddd; }
+    .logo { color: #f2f2f2; }
+    .num { color: #3a3a3e; }
+    .num.done { color: #f5f5f5; }
+    .unit.done { color: #f5f5f5; }
+    .caption { color: #777; }
+    .source { color: #555; }
+    .metric .val { color: #ddd; }
+    button { color: #bbb; border-color: #333; }
+    button:hover { border-color: #666; color: #fff; }
+    .err code { background: rgba(255,255,255,.1); }
+  }
+</style>
+</head>
+<body>
+  <div class="stage">
+    <div class="logo">FAST<span>.</span></div>
+
+    <div class="readout">
+      <span class="num" id="num">0</span>
+      <span class="unit" id="unit">MB/s</span>
+    </div>
+    <div class="caption" id="caption">Testing download speed…</div>
+    <div class="source" id="source"></div>
+
+    <div class="details" id="details">
+      <div class="metric">
+        <div class="label">Latency</div>
+        <div class="val" id="latency">–<small>ms</small></div>
+      </div>
+      <div class="metric">
+        <div class="label">Upload</div>
+        <div class="val" id="upload">–<small>MB/s</small></div>
+      </div>
+    </div>
+
+    <div class="err" id="err"></div>
+
+    <div class="actions">
+      <button id="more" disabled>Show more info</button>
+      <button class="retry" id="retry" title="Test again">↻</button>
+    </div>
+  </div>
+
+<script>
+(() => {
+  "use strict";
+
+  // ---- providers: primary + automatic backup route ----
+  // Each must be CORS-enabled (Access-Control-Allow-Origin: *) so the browser can
+  // read the response body and count bytes. Tried top-to-bottom; if one is
+  // rate-limited (HTTP 429) or unreachable, the next one takes over automatically.
+  const PROVIDERS = [
+    {
+      name: "Cloudflare",
+      // arbitrary-size chunk — ideal single big stream
+      down:    () => `https://speed.cloudflare.com/__down?bytes=25000000&r=${Math.random()}`,
+      probe:   () => `https://speed.cloudflare.com/__down?bytes=0&r=${Math.random()}`,
+      latency: () => `https://speed.cloudflare.com/__down?bytes=0&r=${Math.random()}`,
+      up:      "https://speed.cloudflare.com/__up",
+    },
+    {
+      name: "jsDelivr",
+      // ~32 MB wasm file, CORS *, re-fetched per request (cache:no-store) to sustain load
+      down:    () => `https://cdn.jsdelivr.net/npm/@ffmpeg/core@0.12.6/dist/umd/ffmpeg-core.wasm?r=${Math.random()}`,
+      probe:   () => `https://cdn.jsdelivr.net/npm/@ffmpeg/core@0.12.6/package.json?r=${Math.random()}`,
+      latency: () => `https://cdn.jsdelivr.net/npm/@ffmpeg/core@0.12.6/package.json?r=${Math.random()}`,
+      up:      null, // read-only CDN — no upload endpoint
+    },
+  ];
+
+  const $num = document.getElementById("num");
+  const $unit = document.getElementById("unit");
+  const $caption = document.getElementById("caption");
+  const $source = document.getElementById("source");
+  const $details = document.getElementById("details");
+  const $latency = document.getElementById("latency");
+  const $upload = document.getElementById("upload");
+  const $more = document.getElementById("more");
+  const $retry = document.getElementById("retry");
+  const $err = document.getElementById("err");
+
+  let activeProvider = PROVIDERS[0];
+
+  // ---- animated number (eases displayed value toward a target) ----
+  let displayed = 0, target = 0, raf = null;
+  function fmt(v) {
+    if (v >= 100) return v.toFixed(0);
+    if (v >= 10)  return v.toFixed(1);
+    return v.toFixed(2);
+  }
+  function tick() {
+    displayed += (target - displayed) * 0.18;
+    if (Math.abs(target - displayed) < 0.01) displayed = target;
+    $num.textContent = fmt(displayed);
+    raf = requestAnimationFrame(tick);
+  }
+  function startAnim() { if (!raf) raf = requestAnimationFrame(tick); }
+  function stopAnim() { if (raf) cancelAnimationFrame(raf); raf = null; }
+
+  // ---- latency: min RTT of several tiny requests ----
+  async function measureLatency(provider, n = 6) {
+    const samples = [];
+    for (let i = 0; i < n; i++) {
+      const t0 = performance.now();
+      await fetch(provider.latency(), { cache: "no-store" });
+      samples.push(performance.now() - t0);
+    }
+    samples.sort((a, b) => a - b);
+    return samples[0]; // best-case = closest to true network latency
+  }
+
+  // ---- download: saturate the link with parallel streams for a fixed window ----
+  // Throws if the provider is unavailable (429 storm / nothing arriving) so the
+  // caller can fail over to the next provider.
+  async function measureDownload(provider, { durationMs = 11000, streams = 6, onProgress } = {}) {
+    let totalBytes = 0, active = true, badResponses = 0;
+    const controller = new AbortController();
+    const start = performance.now();
+
+    async function worker() {
+      while (active) {
+        let res;
+        try {
+          res = await fetch(provider.down(), { cache: "no-store", signal: controller.signal });
+        } catch (e) {
+          if (!active) return;
+          badResponses++;
+          if (badResponses >= 4) active = false;
+          continue;
+        }
+        if (!res.ok) { // e.g. 429 Too Many Requests, 403, 5xx
+          badResponses++;
+          if (badResponses >= 4) active = false;
+          continue;
+        }
+        try {
+          const reader = res.body.getReader();
+          while (active) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            totalBytes += value.length;
+          }
+        } catch (e) { if (!active) return; }
+      }
+    }
+
+    // exclude a warmup window so TCP/QUIC ramp-up doesn't drag the number down
+    let warm = false, warmBytes = 0, mStart = start, failedFast = false;
+    const iv = setInterval(() => {
+      const now = performance.now(), el = (now - start) / 1000;
+      // fast failover: if nothing has arrived after a few seconds, bail early
+      if (el > 3.5 && totalBytes === 0) { failedFast = true; active = false; controller.abort(); }
+      if (!warm && el > 1.8) { warm = true; warmBytes = totalBytes; mStart = now; }
+      const secs = warm ? (now - mStart) / 1000 : el;
+      const bytes = warm ? totalBytes - warmBytes : totalBytes;
+      const mbps = secs > 0 ? (bytes / secs) / 1e6 : 0;
+      onProgress && onProgress(mbps);
+    }, 120);
+
+    const workers = Array.from({ length: streams }, () => worker());
+
+    // wait for the window, but stop early if the provider gave up
+    await new Promise(resolve => {
+      const t = setTimeout(resolve, durationMs);
+      const chk = setInterval(() => {
+        if (!active) { clearTimeout(t); clearInterval(chk); resolve(); }
+      }, 150);
+    });
+
+    active = false;
+    controller.abort();
+    clearInterval(iv);
+    await Promise.allSettled(workers);
+
+    if (failedFast || totalBytes === 0 || badResponses >= 4) {
+      throw new Error(`${provider.name} unavailable`);
+    }
+    const secs = (performance.now() - mStart) / 1000;
+    return secs > 0 ? (totalBytes - warmBytes) / secs / 1e6 : 0;
+  }
+
+  // ---- upload: POST random payloads for a fixed window ----
+  async function measureUpload(provider, { durationMs = 8000, streams = 3, chunk = 5e6 } = {}) {
+    if (!provider.up) return null; // backup CDN has no upload endpoint
+    const payload = new Uint8Array(chunk);
+    let totalBytes = 0, active = true;
+    const controller = new AbortController();
+    const start = performance.now();
+
+    async function worker() {
+      while (active) {
+        try {
+          const res = await fetch(provider.up, { method: "POST", body: payload, cache: "no-store", signal: controller.signal });
+          if (active && res.ok) totalBytes += chunk;
+        } catch (e) { if (!active) return; }
+      }
+    }
+    const workers = Array.from({ length: streams }, () => worker());
+    await new Promise(r => setTimeout(r, durationMs));
+    active = false;
+    controller.abort();
+    await Promise.allSettled(workers);
+    const secs = (performance.now() - start) / 1000;
+    return secs > 0 ? (totalBytes / secs) / 1e6 : 0;
+  }
+
+  // ---- orchestration ----
+  let running = false;
+
+  async function runDownload() {
+    if (running) return;
+    running = true;
+    $err.classList.remove("show");
+    $more.disabled = true;
+    $details.classList.remove("show");
+    $num.classList.remove("done");
+    $unit.classList.remove("done");
+    $latency.innerHTML = "–<small>ms</small>";
+    $upload.innerHTML = "–<small>MB/s</small>";
+    target = displayed = 0;
+    $caption.textContent = "Testing download speed…";
+    startAnim();
+
+    let final = 0, used = null, lastErr = null, failedOver = false;
+
+    for (let i = 0; i < PROVIDERS.length; i++) {
+      const p = PROVIDERS[i];
+      try {
+        $source.innerHTML = i === 0
+          ? `connecting to ${p.name}…`
+          : `<span class="warn">${PROVIDERS[i - 1].name} busy — switching to ${p.name}…</span>`;
+        // quick probe first — catches 429 / down before committing the full window
+        const probe = await fetch(p.probe(), { cache: "no-store" });
+        if (!probe.ok) throw new Error(`${p.name} HTTP ${probe.status}`);
+
+        activeProvider = p;
+        target = displayed = 0;
+        final = await measureDownload(p, { onProgress: (mbps) => { target = mbps; } });
+        used = p;
+        failedOver = i > 0;
+        break;
+      } catch (e) {
+        lastErr = e;
+        console.warn("Provider failed:", e.message);
+      }
+    }
+
+    if (!used) {
+      stopAnim();
+      showError(lastErr);
+      running = false;
+      return;
+    }
+
+    target = final;
+    await new Promise(r => setTimeout(r, 700)); // let the eased number settle
+    stopAnim();
+    displayed = final;
+    $num.textContent = fmt(final);
+    $num.classList.add("done");
+    $unit.classList.add("done");
+    $caption.textContent = "Your download speed";
+    $source.innerHTML = failedOver
+      ? `<span class="warn">via ${used.name} (backup)</span>`
+      : `via ${used.name}`;
+    $more.disabled = false;
+    running = false;
+  }
+
+  async function runMore() {
+    $more.disabled = true;
+    $caption.textContent = "Measuring latency & upload…";
+    $details.classList.add("show");
+    try {
+      const lat = await measureLatency(activeProvider);
+      $latency.innerHTML = `${lat.toFixed(0)}<small>ms</small>`;
+      const up = await measureUpload(activeProvider);
+      $upload.innerHTML = up === null
+        ? `n/a<small>${activeProvider.name}</small>`
+        : `${fmt(up)}<small>MB/s</small>`;
+      $caption.textContent = "Your download speed";
+    } catch (e) {
+      showError(e);
+    } finally {
+      $more.disabled = false;
+    }
+  }
+
+  function showError(e) {
+    console.error(e);
+    $err.classList.add("show");
+    $err.innerHTML =
+      "Couldn't reach any speed-test server (tried " +
+      PROVIDERS.map(p => p.name).join(" → ") + "). " +
+      "If you opened this file directly, your browser may block the request — try serving it locally " +
+      "(<code>python3 -m http.server</code>) or check your network / ad-blocker.";
+    $caption.textContent = "Test failed";
+    $source.textContent = "";
+  }
+
+  $more.addEventListener("click", runMore);
+  $retry.addEventListener("click", runDownload);
+
+  runDownload();
+})();
+</script>
+</body>
+</html>
